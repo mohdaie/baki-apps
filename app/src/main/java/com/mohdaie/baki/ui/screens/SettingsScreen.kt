@@ -35,6 +35,7 @@ fun SettingsScreen(vm: AppViewModel, onClose: () -> Unit) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val autoIgnored by vm.autoIgnored.collectAsStateWithLifecycle()
 
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
@@ -171,6 +172,46 @@ fun SettingsScreen(vm: AppViewModel, onClose: () -> Unit) {
                         onRename = { vm.setSourceAccount(s.packageName, it) },
                         onIgnore = { vm.setSourceIgnored(s.packageName, it) },
                     )
+                }
+
+                item {
+                    BrutalCard {
+                        SectionTitle("Smart ignore")
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Ignore the same kind of notification ${Repository.AUTO_IGNORE_AFTER} times (and never save one) and " +
+                                "Baki stops showing it. Failed payments, reminders, statements and money requests are skipped automatically.",
+                            color = Muted,
+                            fontSize = 13.sp,
+                        )
+                        if (autoIgnored.isEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text("Nothing auto-ignored yet.", color = Muted, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                items(autoIgnored, key = { "ai-" + it.fingerprint }) { p ->
+                    BrutalCard(contentPadding = PaddingValues(14.dp)) {
+                        Text(
+                            sources.firstOrNull { it.packageName == p.packageName }?.label ?: p.packageName,
+                            color = Ink,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(p.sample, color = Ink, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 4)
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (p.skippedCount == 0) "Will be skipped next time" else "Skipped ${p.skippedCount} since",
+                                color = Muted,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SmallButton("Show again", onClick = { vm.stopAutoIgnore(p.fingerprint) })
+                        }
+                    }
                 }
 
                 item {

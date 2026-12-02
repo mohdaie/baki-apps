@@ -5,6 +5,7 @@ import com.mohdaie.baki.BakiApp
 import com.mohdaie.baki.model.SALARY_TAG
 import com.mohdaie.baki.model.TxType
 import com.mohdaie.baki.parser.NotificationParser
+import com.mohdaie.baki.parser.TxKind
 import com.mohdaie.baki.service.Notifier
 import com.mohdaie.baki.util.startMillis
 import kotlinx.coroutines.flow.Flow
@@ -79,6 +80,14 @@ class Repository(private val context: Context, db: AppDatabase) {
             return null
         }
 
+        // You ignored this exact kind of notification before and never saved one: skip it quietly.
+        val fingerprint = NotificationParser.fingerprint(pkg, title, body)
+        val pattern = dao.getPattern(fingerprint)
+        if (pattern?.autoIgnore == true) {
+            dao.upsertPattern(pattern.copy(skippedCount = pattern.skippedCount + 1, lastSeen = postedAt))
+            return null
+        }
+
         // The same spend often triggers two notifications (bank + wallet, or an update).
         if (!skipDuplicateCheck) {
             val since = postedAt - DUPLICATE_WINDOW_MS
@@ -91,13 +100,28 @@ class Repository(private val context: Context, db: AppDatabase) {
             AppSourceEntity(pkg, existing?.label ?: label, account, ignored = false, lastSeen = postedAt),
         )
 
+        // What you chose last time for this merchant (in the same direction) beats the wording.
+        val learnedType = dao.typeFor(typeKey(parsed.type, parsed.merchant))
+        val type = learnedType ?: parsed.type
+        var reason = if (learnedType != null && learnedType != parsed.type && type == learnedType) {
+            "You marked ${parsed.merchant} as ${typeLabel(type)} before"
+        } else {
+            parsed.reason
+        }
+
         val learned = dao.ruleFor(merchantKey(parsed.merchant))
-        // Expenses: learned or guessed category. Income: pre-tick "net salary" if you ticked it last time.
-        val category = when (parsed.type) {
+        // Expenses: learned or guessed category. Income: pre-tick "net salary" if you ticked it last time
+        // or the notification says it's a salary.
+        val category = when (type) {
             TxType.EXPENSE -> learned?.takeIf { it != SALARY_TAG } ?: parsed.categoryId
-            TxType.INCOME -> learned?.takeIf { it == SALARY_TAG }
+            TxType.INCOME -> learned?.takeIf { it == SALARY_TAG } ?: SALARY_TAG.takeIf { parsed.kind == TxKind.SALARY }
             else -> null
         }
+        if (type == TxType.EXPENSE && learned != null && learned != parsed.categoryId && reason == parsed.reason) {
+            reason = "$reason · category remembered from last time"
+        }
+        if (!parsed.confident && learnedType == null) reason = "$reason · not sure, please check"
+
         val pending = PendingEntity(
             packageName = pkg,
             appLabel = label,
@@ -105,10 +129,13 @@ class Repository(private val context: Context, db: AppDatabase) {
             amount = parsed.amountRm,
             fxText = parsed.fxText,
             merchant = parsed.merchant,
-            type = parsed.type,
+            type = type,
             category = category,
             account = account,
             postedAt = postedAt,
+            reason = reason,
+            fingerprint = fingerprint,
+            parsedType = parsed.type,
         )
         val id = dao.insertPending(pending)
         val saved = pending.copy(id = id)
@@ -144,13 +171,53 @@ class Repository(private val context: Context, db: AppDatabase) {
             learn(d.merchant, category)
         }
         if (category == SALARY_TAG) setSetting(SALARY, d.amount.toString())
+        // Remember expense / income / transfer for this merchant, keyed by which way the money moved.
+        val readAs = p.parsedType ?: p.type
+        learnType(readAs, p.merchant, d.type)
+        if (d.merchant != p.merchant) learnType(readAs, d.merchant, d.type)
+        recordDecision(p, saved = true)
         dao.deletePending(id)
         Notifier.cancel(context, id)
     }
 
-    suspend fun ignorePending(id: Long) {
+    /**
+     * Dismiss a captured notification. When [learn] is true (the user tapped Ignore) Baki counts it,
+     * and after [AUTO_IGNORE_AFTER] ignores of the same kind of notification, stops showing it.
+     */
+    suspend fun ignorePending(id: Long, learn: Boolean = true) {
+        val p = dao.getPending(id)
+        if (p != null && learn) recordDecision(p, saved = false)
         dao.deletePending(id)
         Notifier.cancel(context, id)
+    }
+
+    private suspend fun recordDecision(p: PendingEntity, saved: Boolean) {
+        val fp = p.fingerprint ?: return
+        val old = dao.getPattern(fp) ?: NotifPatternEntity(fp, p.packageName, p.rawText)
+        val ignored = old.ignoredCount + if (saved) 0 else 1
+        val savedCount = old.savedCount + if (saved) 1 else 0
+        dao.upsertPattern(
+            old.copy(
+                sample = p.rawText,
+                ignoredCount = ignored,
+                savedCount = savedCount,
+                autoIgnore = savedCount == 0 && ignored >= AUTO_IGNORE_AFTER,
+                lastSeen = p.postedAt,
+            ),
+        )
+    }
+
+    fun observeAutoIgnored(): Flow<List<NotifPatternEntity>> = dao.observeAutoIgnored()
+
+    /** "Show these again": forget the ignores so it needs another [AUTO_IGNORE_AFTER] to come back. */
+    suspend fun stopAutoIgnore(fingerprint: String) {
+        val p = dao.getPattern(fingerprint) ?: return
+        dao.upsertPattern(p.copy(autoIgnore = false, ignoredCount = 0, skippedCount = 0))
+    }
+
+    private suspend fun learnType(readAs: String, merchant: String, type: String) {
+        if (merchant.isBlank() || merchant == NotificationParser.UNKNOWN_MERCHANT) return
+        dao.upsertMerchantType(MerchantTypeEntity(typeKey(readAs, merchant), type))
     }
 
     suspend fun saveTransaction(id: Long?, d: TxDraft, timestamp: Long) {
@@ -239,6 +306,7 @@ class Repository(private val context: Context, db: AppDatabase) {
         const val SGD_RATE = "sgd_rate"
         const val DEFAULT_SGD_RATE = 3.19
         const val DUPLICATE_WINDOW_MS = 3 * 60 * 1000L
+        const val AUTO_IGNORE_AFTER = 2
         const val TEST_PACKAGE = "com.mohdaie.baki.sample"
 
         val DEFAULT_IGNORED = setOf(
@@ -251,5 +319,18 @@ class Repository(private val context: Context, db: AppDatabase) {
 
         fun merchantKey(merchant: String): String =
             merchant.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9]"), "")
+
+        /**
+         * Learned types are keyed by how the wording was read ("in" for income, "out" otherwise),
+         * so receiving from and sending to the same person are remembered separately.
+         */
+        fun typeKey(readAs: String, merchant: String): String =
+            (if (readAs == TxType.INCOME) "in:" else "out:") + merchantKey(merchant)
+
+        fun typeLabel(type: String): String = when (type) {
+            TxType.INCOME -> "Income"
+            TxType.TRANSFER -> "Transfer"
+            else -> "Expense"
+        }
     }
 }

@@ -34,6 +34,7 @@ fun StatsScreen(vm: AppViewModel) {
     val history by vm.historyTx.collectAsStateWithLifecycle()
     val period by vm.period.collectAsStateWithLifecycle()
     val starts by vm.periodStarts.collectAsStateWithLifecycle()
+    val insights by vm.insights.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     // Each salary starts a new period; the last one is the current period, to date.
     val startLabel = "${period.startDate.dayOfMonth} ${period.startDate.format(Fmt.monShort)}"
@@ -74,6 +75,10 @@ fun StatsScreen(vm: AppViewModel) {
         contentPadding = PaddingValues(start = 18.dp, end = 14.dp, top = 4.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (insights.isNotEmpty()) {
+            item { InsightsCard(insights, onAction = vm::applyInsight) }
+        }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

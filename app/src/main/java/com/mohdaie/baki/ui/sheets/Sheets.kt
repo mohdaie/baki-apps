@@ -335,6 +335,24 @@ private fun NotificationPreview(p: PendingEntity, counter: String?) {
             }
         }
         Text(p.rawText, color = Ink, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 6)
+        if (!p.reason.isNullOrBlank()) {
+            val unsure = p.reason.contains("not sure")
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (unsure) Amber else AccentSoft)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Baki thinks: ${p.reason}",
+                    color = if (unsure) AmberText else Green,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
     }
 }
 

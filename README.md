@@ -14,7 +14,7 @@ Everything stays on the phone (local Room database, no internet permission).
 | **Activity** | Month switcher → search → Category / Account / Amount / Sort filters → day headers with totals → transactions. Tap one to edit or delete, **+** to add manually. |
 | **Commitments** | Monthly loans, rent, bills, subscriptions. Tick **Paid** and it comes off this month's salary on Home. Ticks reset each month. |
 | **Plan** | Enter net salary. Commitments come off first, then split the rest by category in **RM or %** (manual, no rules). |
-| **Stats** | Last 4 months, daily spending, where it went, top merchants, spending by account. |
+| **Stats** | **Insights**, last 4 salaries, daily spending, where it went, top merchants, spending by account. |
 
 ## Get the APK (no computer needed)
 
@@ -38,15 +38,45 @@ Or open the folder in Android Studio and press Run.
 ## How capture works
 
 - `MoneyNotificationListener` receives every notification → `NotificationParser` checks for a money
-  amount (RM / MYR, or SGD converted at the rate in Settings) and payment words, and ignores promos and TAC/OTP
-  messages.
-- Merchant is cleaned ("TOYYIBPAY Oct 18:10:05" → "Toyyibpay"). Paying GrabPay/TNG/Wise from your bank
-  is marked as a **Transfer** so it isn't counted as spending twice.
-- The category is guessed from the merchant name. When you correct it, Baki remembers that merchant.
+  amount (RM / MYR, or SGD converted at the rate in Settings) and payment words, in English or Malay.
+- It skips anything that isn't money that actually moved: promos, TAC/OTP, **failed or declined payments**,
+  **bill reminders, statements, scheduled debits, pending transactions and DuitNow requests**.
+- Each capture is sorted into what it really is, and the review card says why ("Baki thinks: …"):
+
+  | Kind | Type | Example |
+  | --- | --- | --- |
+  | Purchase / bill | Expense | "Payment of RM4.20 to PLUS TOLL" |
+  | Cash withdrawal | Expense | "ATM cash withdrawal RM100" |
+  | Salary | Income (net salary ticked) | "Received RM4,500 … SALARY" / "gaji" |
+  | Refund | Income | "Refund of RM23.90 has been credited" |
+  | Wallet top-up | Transfer | Paying GrabPay / TNG / Wise from your bank |
+  | Savings / investment | Transfer | ASNB, Tabung Haji, Versa, StashAway… |
+  | Credit card bill | Transfer | The card spending was already counted |
+  | Sent to a person | Transfer | "DuitNow Transfer … to SITI BINTI OMAR" (QR payments to shops stay Expense) |
+
+  Transfers are kept out of spending so nothing is counted twice.
+- **It learns from you.** Change a capture's type or category and Baki remembers it for that merchant
+  (money in and money out are remembered separately). Tap **Ignore** on the same kind of notification
+  twice without ever saving one and Baki stops showing it. Settings → *Smart ignore* lists these, with
+  **Show again**.
 - The same amount arriving twice within 3 minutes (bank + wallet) is captured once.
 - If an amount matches an unpaid commitment (e.g. Car loan RM650), the card offers **Mark paid** instead,
   so it doesn't come off your salary twice.
 - Chat apps (WhatsApp, Telegram…) and SMS start **ignored**. Turn any app on or rename its account in Settings.
+
+## Insights
+
+`InsightEngine` reads your transactions on the phone and shows what's worth knowing on Home (top 2)
+and Stats (all):
+
+- **Pace**: on track for payday, or the date your money runs out at this rate and the daily amount that
+  would make it.
+- **Categories above or below usual**, compared with the same number of days into your last salaries.
+- **Monthly payments** (same merchant, similar amount, about a month apart) that aren't commitments yet,
+  with a one-tap **Add to Commitments**.
+- **Unusually large purchases** (3× your typical payment in that category).
+- **Frequent small spends** ("Zus Coffee: 9 times since payday, RM 117").
+- How much was **moved, not spent**, and how many expenses still need a category.
 
 ## Known limits
 
@@ -60,7 +90,8 @@ Or open the folder in Android Studio and press Run.
 
 ```
 app/src/main/java/com/mohdaie/baki/
-  parser/     NotificationParser, CategoryGuesser (unit-tested in app/src/test)
+  parser/     NotificationParser (classifier), CategoryGuesser (unit-tested in app/src/test)
+  insights/   InsightEngine (unit-tested in app/src/test)
   service/    MoneyNotificationListener, Notifier, QuickActionReceiver
   data/       Room entities, DAO, Repository
   ui/         MainActivity (tabs), ReviewActivity (popup), screens/, sheets/, components/

@@ -36,6 +36,12 @@ data class PendingEntity(
     val category: String?,
     val account: String,
     val postedAt: Long,
+    /** Why Baki classified it this way, e.g. "Wallet top-up — counted when you spend from the wallet". */
+    val reason: String? = null,
+    /** Same wording from the same app → same fingerprint (see NotificationParser.fingerprint). */
+    val fingerprint: String? = null,
+    /** The type read from the wording, before anything learned was applied. */
+    val parsedType: String? = null,
 )
 
 /** A monthly commitment (loan, rent, subscription...). */
@@ -86,4 +92,32 @@ data class AppSourceEntity(
 data class SettingEntity(
     @PrimaryKey val name: String,
     val value: String,
+)
+
+/**
+ * How you treated one kind of notification (same app + same wording, numbers stripped).
+ * Ignore it twice without ever saving it and Baki stops showing it.
+ */
+@Entity(tableName = "notif_patterns")
+data class NotifPatternEntity(
+    @PrimaryKey val fingerprint: String,
+    val packageName: String,
+    /** The latest notification text, to show in Settings. */
+    val sample: String,
+    val ignoredCount: Int = 0,
+    val savedCount: Int = 0,
+    val autoIgnore: Boolean = false,
+    /** How many were skipped silently since auto-ignore turned on. */
+    val skippedCount: Int = 0,
+    val lastSeen: Long = 0,
+)
+
+/**
+ * Learned "money going to / coming from this merchant is an expense / income / transfer".
+ * Key is "out:" or "in:" + merchant key, so receiving from and sending to the same person stay separate.
+ */
+@Entity(tableName = "merchant_types")
+data class MerchantTypeEntity(
+    @PrimaryKey val merchantKey: String,
+    val type: String,
 )

@@ -8,11 +8,16 @@ import com.mohdaie.baki.data.AppSourceEntity
 import com.mohdaie.baki.data.BudgetEntity
 import com.mohdaie.baki.data.CommitmentEntity
 import com.mohdaie.baki.data.CommitmentPaymentEntity
+import com.mohdaie.baki.data.NotifPatternEntity
 import com.mohdaie.baki.data.PendingEntity
 import com.mohdaie.baki.data.Period
 import com.mohdaie.baki.data.Repository
 import com.mohdaie.baki.data.TransactionEntity
 import com.mohdaie.baki.data.TxDraft
+import com.mohdaie.baki.insights.Insight
+import com.mohdaie.baki.insights.InsightAction
+import com.mohdaie.baki.insights.InsightEngine
+import com.mohdaie.baki.insights.InsightInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,10 +26,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.YearMonth
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -79,6 +86,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val pending: StateFlow<List<PendingEntity>?> =
         repo.dao.observePending().stateIn(viewModelScope, started, null)
 
+    /** Kinds of notification Baki stopped showing because you kept ignoring them. */
+    val autoIgnored: StateFlow<List<NotifPatternEntity>> =
+        repo.observeAutoIgnored().stateIn(viewModelScope, started, emptyList())
+
+    fun stopAutoIgnore(fingerprint: String) = io { repo.stopAutoIgnore(fingerprint) }
+
     val sources: StateFlow<List<AppSourceEntity>> =
         repo.dao.observeSources().stateIn(viewModelScope, started, emptyList())
 
@@ -89,6 +102,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .filter { it.isNotBlank() }
                 .distinct()
         }.stateIn(viewModelScope, started, emptyList())
+
+    /** What's worth knowing about your spending right now (see InsightEngine). */
+    val insights: StateFlow<List<Insight>> =
+        combine(historyTx, periodStarts, period, settings) { h, starts, p, st -> InsightBase(h, starts, p, st) }
+            .combine(combine(commitments, payments, monthTx) { c, pay, m -> Triple(c, pay, m) }) { base, (c, pay, m) ->
+                val salary = base.settings?.get(Repository.SALARY)?.toDoubleOrNull() ?: 0.0
+                val today = LocalDate.now()
+                val summary = summarize(salary, c, pay, m, emptyMap(), base.period, today)
+                InsightEngine.build(
+                    InsightInput(
+                        history = base.history,
+                        periodStarts = base.starts,
+                        periodEnd = base.period.endDate,
+                        today = today,
+                        salary = salary,
+                        left = summary.left,
+                        commitments = c,
+                    ),
+                )
+            }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, started, emptyList())
+
+    private data class InsightBase(
+        val history: List<TransactionEntity>,
+        val starts: List<Long>,
+        val period: Period,
+        val settings: Map<String, String>?,
+    )
+
+    fun applyInsight(action: InsightAction) = io {
+        when (action) {
+            is InsightAction.AddCommitment -> repo.saveCommitment(
+                CommitmentEntity(name = action.name, amount = action.amount, dueDay = action.dueDay, kind = "Subscription"),
+            )
+        }
+    }
 
     private fun io(block: suspend () -> Unit) {
         viewModelScope.launch(Dispatchers.IO) { block() }
@@ -116,7 +166,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "This notification is my Car loan" — tick the commitment instead of adding an expense. */
     fun markPendingAsCommitment(pendingId: Long, c: CommitmentEntity) = io {
         repo.setPaid(c.id, true)
-        repo.ignorePending(pendingId)
+        repo.ignorePending(pendingId, learn = false)
     }
 
     /** "This saved payment is my Car loan" — tick the commitment; the payment stays in Activity but isn't counted twice. */
@@ -132,6 +182,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         "TNG eWallet" to "Payment of RM4.20 to PLUS TOLL was successful.",
         "Wise" to "You spent 18.40 SGD at FAIRPRICE XTRA with your Wise card.",
         "Maybank2u" to "You have received RM150.00 from AHMAD BIN ALI via DuitNow.",
+        "MAE" to "You've paid RM50.00 to GRABPAY MALAYSIA",
+        "Maybank2u" to "DuitNow Transfer of RM30.00 to SITI BINTI OMAR was successful.",
+        "CIMB Clicks" to "Your credit card payment of RM1,200.00 was successful.",
     )
 
     /** Runs a fake bank notification through the real capture pipeline. */

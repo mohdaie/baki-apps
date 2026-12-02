@@ -51,7 +51,11 @@ object Notifier {
             .setColor(0xFF1F7A4D.toInt())
             .setContentTitle("RM ${Fmt.money(p.amount)} · ${p.merchant}")
             .setContentText(summary)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$summary\n${p.rawText}"))
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    listOfNotNull(summary, p.reason?.let { "Why: $it" }, p.rawText).joinToString("\n"),
+                ),
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)

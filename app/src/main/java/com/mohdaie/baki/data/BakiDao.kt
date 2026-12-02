@@ -90,6 +90,22 @@ interface BakiDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRule(r: MerchantRuleEntity)
 
+    @Query("SELECT type FROM merchant_types WHERE merchantKey = :key")
+    suspend fun typeFor(key: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMerchantType(t: MerchantTypeEntity)
+
+    // ---- learned notification patterns ----
+    @Query("SELECT * FROM notif_patterns WHERE fingerprint = :fingerprint")
+    suspend fun getPattern(fingerprint: String): NotifPatternEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPattern(p: NotifPatternEntity)
+
+    @Query("SELECT * FROM notif_patterns WHERE autoIgnore = 1 ORDER BY lastSeen DESC")
+    fun observeAutoIgnored(): Flow<List<NotifPatternEntity>>
+
     // ---- notification sources ----
     @Query("SELECT * FROM app_sources ORDER BY lastSeen DESC")
     fun observeSources(): Flow<List<AppSourceEntity>>

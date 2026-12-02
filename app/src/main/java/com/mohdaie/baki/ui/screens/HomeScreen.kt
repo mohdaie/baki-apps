@@ -40,6 +40,7 @@ fun HomeScreen(
     val commitments by vm.commitments.collectAsStateWithLifecycle()
     val payments by vm.payments.collectAsStateWithLifecycle()
     val budgets by vm.budgets.collectAsStateWithLifecycle()
+    val insights by vm.insights.collectAsStateWithLifecycle()
 
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick++ }
@@ -83,6 +84,12 @@ fun HomeScreen(
         }
 
         item { LeftToSpendCard(s.salary, s.income, s.paidTotal, s.spent, s.left) }
+
+        if (insights.isNotEmpty()) {
+            item {
+                InsightsCard(insights, onAction = vm::applyInsight, limit = 2, onSeeAll = { onGoTab(BakiTab.STATS) })
+            }
+        }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
